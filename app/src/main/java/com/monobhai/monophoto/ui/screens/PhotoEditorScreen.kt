@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -41,6 +42,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -241,10 +245,10 @@ fun PhotoEditorScreen(
 
     val privacyShareErrorText = stringResource(R.string.privacy_share_error)
 
-    // Dispose cached face-detection source bitmap when leaving this photo
+    // Clear cached face-detection source bitmap reference when leaving this photo
+    // (avoid manual recycle while Compose RenderThread or background blur may still read it)
     DisposableEffect(item.uriKey) {
         onDispose {
-            faceSourceBitmap?.takeIf { !it.isRecycled }?.recycle()
             faceSourceBitmap = null
         }
     }
@@ -254,17 +258,18 @@ fun PhotoEditorScreen(
         if (activeTab != EditorTab.PRIVACY) return@LaunchedEffect
         if (hasScannedFaces && faceScanTrigger == 0) return@LaunchedEffect
         isScanningFaces = true
-        val src = faceSourceBitmap?.takeIf { !it.isRecycled }
-            ?: PhotoEditRenderer.decodeOrientedSampledBitmap(context, item.uri, maxDim = 1440)
-        if (src != null) {
-            faceSourceBitmap = src
-            val found = FaceBlurProcessor.detectFaces(src)
-            detectedFaces = found
+        try {
+            val src = faceSourceBitmap?.takeIf { !it.isRecycled }
+                ?: PhotoEditRenderer.decodeOrientedSampledBitmap(context, item.uri, maxDim = 1440)
+            if (src != null && !src.isRecycled) {
+                faceSourceBitmap = src
+                val found = FaceBlurProcessor.detectFaces(src)
+                detectedFaces = found
+            }
+        } finally {
             hasScannedFaces = true
-        } else {
-            hasScannedFaces = true
+            isScanningFaces = false
         }
-        isScanningFaces = false
     }
 
     // Live rendered blurred preview bitmap (supports both original photo & AI Watercolor)
@@ -275,7 +280,8 @@ fun PhotoEditorScreen(
         activeFaceBlurConfig,
     ) {
         val cfg = activeFaceBlurConfig
-        val base = watercolorBitmap ?: faceSourceBitmap?.takeIf { !it.isRecycled }
+        val base = watercolorBitmap?.takeIf { !it.isRecycled }
+            ?: faceSourceBitmap?.takeIf { !it.isRecycled }
         if (cfg == null || base == null || !cfg.hasActiveBlur) {
             value = null
             return@produceState
@@ -579,7 +585,7 @@ fun PhotoEditorScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -588,6 +594,7 @@ fun PhotoEditorScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color.White.copy(alpha = 0.14f))
                                 .border(
@@ -632,6 +639,7 @@ fun PhotoEditorScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFF4A2024).copy(alpha = 0.80f))
                                 .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(18.dp))
@@ -660,6 +668,7 @@ fun PhotoEditorScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(
                                     Brush.horizontalGradient(
@@ -709,6 +718,7 @@ fun PhotoEditorScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFF4A2024).copy(alpha = 0.80f))
                                 .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(18.dp))
@@ -732,217 +742,236 @@ fun PhotoEditorScreen(
                     else -> Unit
                 }
 
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
+                    val minRowWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    if (aiEnhanceState is AiEnhanceUiState.Success) {
-                                        listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.16f))
-                                    } else {
-                                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))
-                                    },
-                                ),
-                            )
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(
-                                    listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.22f)),
-                                ),
-                                RoundedCornerShape(24.dp),
-                            )
-                            .liquidGlassClickable(
-                                enabled = !isSaving && !isEnhancing && !isWatercolorLoading,
-                                pressedScale = 0.94f,
-                                shape = RoundedCornerShape(24.dp),
-                                onClick = { onAiEnhanceClick(editState) },
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("editor_ai_enhance_button"),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp)
+                            .widthIn(min = minRowWidth),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        if (isEnhancing) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = "Enhancing…",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "AI Enhance",
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = if (aiEnhanceState is AiEnhanceUiState.Success) "Re-enhance" else "AI Enhance",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                            )
-                        }
-                    }
-
-                    // AI Watercolor glass wash pill button
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    if (watercolorBitmap != null) {
-                                        listOf(
-                                            Color(0xFFCDE0F7).copy(alpha = 0.36f),
-                                            Color(0xFFE5DAF4).copy(alpha = 0.24f),
-                                        )
-                                    } else {
-                                        listOf(
-                                            Color(0xFFBBD2F0).copy(alpha = 0.24f),
-                                            Color(0xFFDCD3EB).copy(alpha = 0.14f),
-                                        )
-                                    },
-                                ),
-                            )
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (watercolorBitmap != null) 0.90f else 0.72f),
-                                        Color(0xFFCDE0F7).copy(alpha = 0.32f),
-                                    ),
-                                ),
-                                RoundedCornerShape(24.dp),
-                            )
-                            .liquidGlassClickable(
-                                enabled = !isSaving && !isWatercolorLoading,
-                                pressedScale = 0.94f,
-                                shape = RoundedCornerShape(24.dp),
-                                onClick = onAiWatercolorClick,
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .testTag("editor_ai_watercolor_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        if (isWatercolorLoading) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = "Painting…",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Brush,
-                                contentDescription = stringResource(R.string.editor_ai_watercolor),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = stringResource(
-                                    if (watercolorBitmap != null) {
-                                        R.string.editor_ai_watercolor_reapply
-                                    } else {
-                                        R.string.editor_ai_watercolor
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                            )
-                        }
-                    }
-
-                    // Press-and-hold "Before" comparison pill (visible whenever edits or AI watercolor are active)
-                    AnimatedVisibility(
-                        visible = hasAnyChanges,
-                        enter = fadeIn() + scaleIn(initialScale = 0.85f, animationSpec = OriginSpringFloat),
-                        exit = fadeOut() + scaleOut(targetScale = 0.88f),
-                    ) {
-                        val beforeScale by animateFloatAsState(
-                            targetValue = if (isShowingBefore) 0.93f else 1f,
-                            animationSpec = OriginSpringFloat,
-                            label = "before_btn_scale",
-                        )
-                        val pillShape = RoundedCornerShape(24.dp)
                         Row(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
-                                .graphicsLayer {
-                                    scaleX = beforeScale
-                                    scaleY = beforeScale
-                                }
-                                .clip(pillShape)
+                                .clip(RoundedCornerShape(24.dp))
                                 .background(
                                     Brush.verticalGradient(
-                                        if (isShowingBefore) {
-                                            listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.22f))
+                                        if (aiEnhanceState is AiEnhanceUiState.Success) {
+                                            listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.16f))
                                         } else {
-                                            listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.10f))
+                                            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.10f))
                                         },
                                     ),
                                 )
                                 .border(
-                                    width = if (isShowingBefore) 1.25.dp else 1.dp,
-                                    brush = Brush.linearGradient(
-                                        if (isShowingBefore) {
-                                            listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.48f))
-                                        } else {
-                                            listOf(Color.White.copy(alpha = 0.64f), Color.White.copy(alpha = 0.18f))
-                                        },
+                                    1.dp,
+                                    Brush.linearGradient(
+                                        listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.22f)),
                                     ),
-                                    shape = pillShape,
+                                    RoundedCornerShape(24.dp),
                                 )
-                                .glowOnTouchOverlay(shape = pillShape, showRimBoost = true)
-                                .pointerInput(hasAnyChanges) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            isShowingBefore = true
-                                            try {
-                                                tryAwaitRelease()
-                                            } finally {
-                                                isShowingBefore = false
-                                            }
-                                        },
-                                    )
-                                }
+                                .liquidGlassClickable(
+                                    enabled = !isSaving && !isEnhancing && !isWatercolorLoading,
+                                    pressedScale = 0.94f,
+                                    shape = RoundedCornerShape(24.dp),
+                                    onClick = { onAiEnhanceClick(editState) },
+                                )
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .testTag("editor_before_compare_button"),
+                                .testTag("editor_ai_enhance_button"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Compare,
-                                contentDescription = stringResource(R.string.editor_before_cd),
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
+                            if (isEnhancing) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = "Enhancing…",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "AI Enhance",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = if (aiEnhanceState is AiEnhanceUiState.Success) "Re-enhance" else "AI Enhance",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+
+                        // AI Watercolor glass wash pill button
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        if (watercolorBitmap != null) {
+                                            listOf(
+                                                Color(0xFFCDE0F7).copy(alpha = 0.36f),
+                                                Color(0xFFE5DAF4).copy(alpha = 0.24f),
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color(0xFFBBD2F0).copy(alpha = 0.24f),
+                                                Color(0xFFDCD3EB).copy(alpha = 0.14f),
+                                            )
+                                        },
+                                    ),
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (watercolorBitmap != null) 0.90f else 0.72f),
+                                            Color(0xFFCDE0F7).copy(alpha = 0.32f),
+                                        ),
+                                    ),
+                                    RoundedCornerShape(24.dp),
+                                )
+                                .liquidGlassClickable(
+                                    enabled = !isSaving && !isWatercolorLoading,
+                                    pressedScale = 0.94f,
+                                    shape = RoundedCornerShape(24.dp),
+                                    onClick = onAiWatercolorClick,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("editor_ai_watercolor_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            if (isWatercolorLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = "Painting…",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Brush,
+                                    contentDescription = stringResource(R.string.editor_ai_watercolor),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (watercolorBitmap != null) {
+                                            R.string.editor_ai_watercolor_reapply
+                                        } else {
+                                            R.string.editor_ai_watercolor
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+
+                        // Press-and-hold "Before" comparison pill (visible whenever edits or AI watercolor are active)
+                        AnimatedVisibility(
+                            visible = hasAnyChanges,
+                            enter = fadeIn() + scaleIn(initialScale = 0.85f, animationSpec = OriginSpringFloat),
+                            exit = fadeOut() + scaleOut(targetScale = 0.88f),
+                        ) {
+                            val beforeScale by animateFloatAsState(
+                                targetValue = if (isShowingBefore) 0.93f else 1f,
+                                animationSpec = OriginSpringFloat,
+                                label = "before_btn_scale",
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.editor_before_label),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (isShowingBefore) FontWeight.Bold else FontWeight.SemiBold,
-                                ),
-                                color = Color.White,
-                            )
+                            val pillShape = RoundedCornerShape(24.dp)
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .graphicsLayer {
+                                        scaleX = beforeScale
+                                        scaleY = beforeScale
+                                    }
+                                    .clip(pillShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (isShowingBefore) {
+                                                listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.22f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.10f))
+                                            },
+                                        ),
+                                    )
+                                    .border(
+                                        width = if (isShowingBefore) 1.25.dp else 1.dp,
+                                        brush = Brush.linearGradient(
+                                            if (isShowingBefore) {
+                                                listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.48f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.64f), Color.White.copy(alpha = 0.18f))
+                                            },
+                                        ),
+                                        shape = pillShape,
+                                    )
+                                    .glowOnTouchOverlay(shape = pillShape, showRimBoost = true)
+                                    .pointerInput(hasAnyChanges) {
+                                        detectTapGestures(
+                                            onPress = {
+                                                isShowingBefore = true
+                                                try {
+                                                    tryAwaitRelease()
+                                                } finally {
+                                                    isShowingBefore = false
+                                                }
+                                            },
+                                        )
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("editor_before_compare_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Compare,
+                                    contentDescription = stringResource(R.string.editor_before_cd),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.editor_before_label),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isShowingBefore) FontWeight.Bold else FontWeight.SemiBold,
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -1279,15 +1308,26 @@ fun PhotoEditorScreen(
                                 val cfg = activeFaceBlurConfig ?: return@PrivacyBlurPanel
                                 isSharingBlurred = true
                                 coroutineScope.launch {
-                                    val sourceForShare = watercolorBitmap
+                                    val cachedSrc = watercolorBitmap?.takeIf { !it.isRecycled }
                                         ?: faceSourceBitmap?.takeIf { !it.isRecycled }
-                                        ?: PhotoEditRenderer.decodeOrientedSampledBitmap(context, item.uri, maxDim = 1600)
-                                    val shared = if (sourceForShare != null) {
-                                        val blurred = withContext(Dispatchers.Default) {
-                                            FaceBlurProcessor.applyFaceBlur(sourceForShare, cfg)
+                                    val freshlyDecoded = if (cachedSrc == null) {
+                                        PhotoEditRenderer.decodeOrientedSampledBitmap(context, item.uri, maxDim = 1600)
+                                    } else {
+                                        null
+                                    }
+                                    val sourceForShare = cachedSrc ?: freshlyDecoded
+                                    val shared = if (sourceForShare != null && !sourceForShare.isRecycled) {
+                                        val finalBitmap = withContext(Dispatchers.Default) {
+                                            val blurred = FaceBlurProcessor.applyFaceBlur(sourceForShare, cfg)
+                                            val transformed = PhotoEditRenderer.applyTransformsAndColor(blurred, editState)
+                                            if (blurred !== sourceForShare && blurred !== transformed) {
+                                                blurred.recycle()
+                                            }
+                                            transformed
                                         }
-                                        val uri = FaceBlurProcessor.shareBlurredCopy(context, blurred)
-                                        if (blurred !== sourceForShare) blurred.recycle()
+                                        val uri = FaceBlurProcessor.shareBlurredCopy(context, finalBitmap)
+                                        if (finalBitmap !== sourceForShare) finalBitmap.recycle()
+                                        freshlyDecoded?.takeIf { !it.isRecycled }?.recycle()
                                         uri != null
                                     } else {
                                         false
@@ -1326,57 +1366,77 @@ fun PhotoEditorScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Mode tabs pill (horizontally scrollable so all 5 tools stay crisp on compact screens)
-                Row(
+                // Mode tabs pill using LazyRow with generous end padding so "Collage" is always fully visible
+                val modeListState = rememberLazyListState()
+                val modeTabOrder = remember {
+                    listOf(
+                        EditorTab.FILTERS,
+                        EditorTab.ADJUST,
+                        EditorTab.CROP,
+                        EditorTab.PRIVACY,
+                        EditorTab.COLLAGE,
+                    )
+                }
+                LaunchedEffect(activeTab) {
+                    val idx = modeTabOrder.indexOf(activeTab)
+                    if (idx >= 0) {
+                        modeListState.animateScrollToItem(idx)
+                    }
+                }
+                LazyRow(
+                    state = modeListState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(26.dp))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(26.dp)),
+                    contentPadding = PaddingValues(start = 6.dp, end = 24.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    EditorModePill(
-                        label = stringResource(R.string.editor_tab_filters),
-                        icon = Icons.Rounded.FilterVintage,
-                        selected = activeTab == EditorTab.FILTERS,
-                        onClick = { activeTab = EditorTab.FILTERS },
-                        modifier = Modifier.defaultMinSize(minWidth = 76.dp),
-                    )
-                    EditorModePill(
-                        label = stringResource(R.string.editor_tab_adjust),
-                        icon = Icons.Rounded.Tune,
-                        selected = activeTab == EditorTab.ADJUST,
-                        onClick = { activeTab = EditorTab.ADJUST },
-                        modifier = Modifier.defaultMinSize(minWidth = 74.dp),
-                    )
-                    EditorModePill(
-                        label = stringResource(R.string.editor_tab_crop_short),
-                        icon = Icons.Rounded.Crop,
-                        selected = activeTab == EditorTab.CROP,
-                        onClick = { activeTab = EditorTab.CROP },
-                        modifier = Modifier.defaultMinSize(minWidth = 68.dp),
-                    )
-                    EditorModePill(
-                        label = stringResource(R.string.editor_tab_privacy),
-                        icon = Icons.Rounded.Shield,
-                        selected = activeTab == EditorTab.PRIVACY,
-                        onClick = { activeTab = EditorTab.PRIVACY },
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 78.dp)
-                            .testTag("editor_tab_privacy"),
-                    )
-                    EditorModePill(
-                        label = stringResource(R.string.editor_tab_collage),
-                        icon = Icons.Rounded.GridView,
-                        selected = activeTab == EditorTab.COLLAGE,
-                        onClick = { activeTab = EditorTab.COLLAGE },
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 76.dp)
-                            .testTag("editor_tab_collage"),
-                    )
+                    item(key = "tab_filters") {
+                        EditorModePill(
+                            label = stringResource(R.string.editor_tab_filters),
+                            icon = Icons.Rounded.FilterVintage,
+                            selected = activeTab == EditorTab.FILTERS,
+                            onClick = { activeTab = EditorTab.FILTERS },
+                        )
+                    }
+                    item(key = "tab_adjust") {
+                        EditorModePill(
+                            label = stringResource(R.string.editor_tab_adjust),
+                            icon = Icons.Rounded.Tune,
+                            selected = activeTab == EditorTab.ADJUST,
+                            onClick = { activeTab = EditorTab.ADJUST },
+                        )
+                    }
+                    item(key = "tab_crop") {
+                        EditorModePill(
+                            label = stringResource(R.string.editor_tab_crop_short),
+                            icon = Icons.Rounded.Crop,
+                            selected = activeTab == EditorTab.CROP,
+                            onClick = { activeTab = EditorTab.CROP },
+                        )
+                    }
+                    item(key = "tab_privacy") {
+                        EditorModePill(
+                            label = stringResource(R.string.editor_tab_privacy),
+                            icon = Icons.Rounded.Shield,
+                            selected = activeTab == EditorTab.PRIVACY,
+                            onClick = { activeTab = EditorTab.PRIVACY },
+                            modifier = Modifier.testTag("editor_tab_privacy"),
+                        )
+                    }
+                    item(key = "tab_collage") {
+                        EditorModePill(
+                            label = stringResource(R.string.editor_tab_collage),
+                            icon = Icons.Rounded.GridView,
+                            selected = activeTab == EditorTab.COLLAGE,
+                            onClick = { activeTab = EditorTab.COLLAGE },
+                            modifier = Modifier.testTag("editor_tab_collage"),
+                        )
+                    }
                 }
             }
         }
@@ -1555,27 +1615,26 @@ private fun EditorModePill(
                 shape = RoundedCornerShape(22.dp),
                 onClick = onClick,
             )
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-            modifier = Modifier.size(15.dp),
+            tint = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+            modifier = Modifier.size(16.dp),
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             ),
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

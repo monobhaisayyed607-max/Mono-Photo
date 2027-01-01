@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,6 +68,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.monobhai.monophoto.R
+import com.monobhai.monophoto.ui.components.CloudSyncIndicatorBadge
+import com.monobhai.monophoto.ui.components.CloudSyncStatus
+import com.monobhai.monophoto.ui.components.CloudSyncStatusCard
 import com.monobhai.monophoto.ui.theme.GlassCard
 import com.monobhai.monophoto.ui.theme.GlassIconButton
 import com.monobhai.monophoto.ui.theme.GlassSecondaryButton
@@ -81,6 +86,7 @@ import com.monobhai.monophoto.ui.theme.originVerticalRubberBand
 private const val URL_MONO_MOBILE_REPAIR = "https://apkpure.com/p/com.monosayyed.mobilerepair"
 private const val URL_MONO_AI_CHAT = "https://github.com/monobhaisayyed607-max/Mono-AI-Chat/releases/tag/v1.0.0.0"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutMonoPhotoScreen(
     showUpdatesDialog: Boolean,
@@ -88,6 +94,10 @@ fun AboutMonoPhotoScreen(
     onDismissUpdatesDialog: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    localMediaCount: Int = 0,
+    onToggleCloudSync: (Boolean) -> Unit = {},
+    onRefreshCloudSync: () -> Unit = {},
 ) {
     BackHandler {
         if (showUpdatesDialog) onDismissUpdatesDialog() else onBack()
@@ -224,25 +234,34 @@ fun AboutMonoPhotoScreen(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Sleek translucent glass pill badge
-                        Box(
-                            modifier = Modifier
-                                .monoGlassSurface(
-                                    shape = RoundedCornerShape(50),
-                                    active = true,
-                                    elevation = 4.dp,
-                                    borderWidth = 1.dp,
-                                )
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                                .testTag("about_version_badge"),
+                        // Sleek translucent glass pill badges
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.about_hero_version_badge),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.2.sp,
-                                ),
-                                color = onPrimary,
+                            Box(
+                                modifier = Modifier
+                                    .monoGlassSurface(
+                                        shape = RoundedCornerShape(50),
+                                        active = true,
+                                        elevation = 4.dp,
+                                        borderWidth = 1.dp,
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .testTag("about_version_badge"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.about_hero_version_badge),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.2.sp,
+                                    ),
+                                    color = onPrimary,
+                                )
+                            }
+                            CloudSyncIndicatorBadge(
+                                status = cloudSyncStatus,
+                                modifier = Modifier.testTag("about_cloud_sync_badge"),
                             )
                         }
 
@@ -307,7 +326,25 @@ fun AboutMonoPhotoScreen(
                     }
                 }
 
-                // 4. Related Apps Section
+                // 4. Optional Cloud Sync Status Section
+                Text(
+                    text = stringResource(R.string.cloud_sync_section_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.textPrimary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, top = 4.dp),
+                )
+
+                CloudSyncStatusCard(
+                    status = cloudSyncStatus,
+                    localMediaCount = localMediaCount,
+                    onToggleOptIn = onToggleCloudSync,
+                    onRefresh = onRefreshCloudSync,
+                    modifier = Modifier.testTag("about_cloud_sync_card"),
+                )
+
+                // 5. Related Apps Section
                 Text(
                     text = stringResource(R.string.about_section_related),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

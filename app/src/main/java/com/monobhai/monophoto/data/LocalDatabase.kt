@@ -385,6 +385,13 @@ class GalleryPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_PERMISSION_REQUESTED, requested).apply()
     }
 
+    fun loadCloudSyncOptIn(): Boolean =
+        prefs.getBoolean(KEY_CLOUD_SYNC_OPT_IN, false)
+
+    fun saveCloudSyncOptIn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLOUD_SYNC_OPT_IN, enabled).apply()
+    }
+
     fun clearAllData() {
         prefs.edit().clear().apply()
     }
@@ -411,6 +418,7 @@ class GalleryPreferences(context: Context) {
         private const val KEY_PRIVATE_PIN_HASH = "private_pin_hash"
         private const val KEY_PRIVATE_PIN_SALT = "private_pin_salt"
         private const val KEY_PERMISSION_REQUESTED = "permission_requested_once"
+        private const val KEY_CLOUD_SYNC_OPT_IN = "cloud_sync_opt_in"
         private const val SEP = "|||"
     }
 }

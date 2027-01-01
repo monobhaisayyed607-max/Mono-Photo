@@ -1,8 +1,11 @@
 package com.monobhai.monophoto.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.IntentSender
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +16,7 @@ import com.monobhai.monophoto.ai.AiEnhanceResult
 import com.monobhai.monophoto.ai.AiWatercolorResult
 import com.monobhai.monophoto.ai.GeminiPhotoEnhancer
 import com.monobhai.monophoto.ai.GeminiWatercolorStylizer
+import com.monobhai.monophoto.ai.ensureFirebaseInitialized
 import com.monobhai.monophoto.data.AlbumAssignmentEntity
 import com.monobhai.monophoto.data.AlbumOverlayScreen
 import com.monobhai.monophoto.data.AlbumPickerAction
@@ -42,6 +46,10 @@ import com.monobhai.monophoto.data.SaveChoice
 import com.monobhai.monophoto.data.SearchFilter
 import com.monobhai.monophoto.data.SmartCategory
 import com.monobhai.monophoto.data.SmartGalleryTools
+import com.monobhai.monophoto.data.VideoEditProcessor
+import com.monobhai.monophoto.data.VideoEditState
+import com.monobhai.monophoto.data.VideoExportResult
+import com.monobhai.monophoto.ui.components.CloudSyncStatus
 import com.monobhai.monophoto.ui.components.SaveCelebrationType
 import com.monobhai.monophoto.ui.theme.BackdropMode
 import com.monobhai.monophoto.ui.theme.CardStyle
@@ -86,13 +94,17 @@ data class GalleryUiState(
     val showAppInfoScreen: Boolean = false,
     val showAboutScreen: Boolean = false,
     val storageStats: StorageStats = StorageStats(),
+    val cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
     val showSearchSheet: Boolean = false,
     val showUpdatesDialog: Boolean = false,
     val viewerItemList: List<MediaItem> = emptyList(),
     val viewerInitialIndex: Int = 0,
     val isViewerOpen: Boolean = false,
     val editingItem: MediaItem? = null,
+    val editingVideoItem: MediaItem? = null,
     val isSavingEdit: Boolean = false,
+    val isSavingVideo: Boolean = false,
+    val videoSavingLabel: String? = null,
     val isLoading: Boolean = false,
     val permissionStatus: PermissionStatus = PermissionStatus.DENIED,
     val searchQuery: String = "",
@@ -160,14 +172,18 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _resolvedLocations = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val _deviceMedia = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val initialPermissionStatus = mediaRepository.checkPermissionStatus()
     private val _uiState = MutableStateFlow(
         GalleryUiState(
-            permissionStatus = mediaRepository.checkPermissionStatus(),
+            isLoading = initialPermissionStatus != PermissionStatus.DENIED,
+            permissionStatus = initialPermissionStatus,
             glassSettings = prefs.loadGlassSettings(),
             recentSearches = prefs.loadRecentSearches(),
             hasRequestedPermissionOnce = prefs.loadHasRequestedPermission(),
+            cloudSyncStatus = CloudSyncStatus(isOptInEnabled = prefs.loadCloudSyncOptIn()),
         ),
     )
+    private var loadMediaRequestSeq = 0L
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 12)
@@ -450,26 +466,42 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (markRequested) {
             prefs.saveHasRequestedPermission(true)
         }
+        val shouldShowLoading = status != PermissionStatus.DENIED && _deviceMedia.value.isEmpty()
         _uiState.update {
             it.copy(
                 permissionStatus = status,
+                isLoading = if (status == PermissionStatus.DENIED) false else (it.isLoading || shouldShowLoading),
                 hasRequestedPermissionOnce = it.hasRequestedPermissionOnce || markRequested,
             )
         }
         if (status != PermissionStatus.DENIED) {
             loadDeviceMedia()
         } else {
+            loadMediaRequestSeq++
             _deviceMedia.value = emptyList()
         }
     }
 
     private fun loadDeviceMedia() {
+        val reqId = ++loadMediaRequestSeq
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val result = mediaRepository.queryDeviceMedia()
-            _deviceMedia.value = result
-            _uiState.update { it.copy(isLoading = false) }
-            resolveExifLocationsAsync(result)
+            if (_deviceMedia.value.isEmpty()) {
+                _uiState.update { it.copy(isLoading = true) }
+            }
+            try {
+                val result = mediaRepository.queryDeviceMedia()
+                if (reqId == loadMediaRequestSeq) {
+                    _deviceMedia.value = result
+                    _uiState.update { it.copy(isLoading = false) }
+                    resolveExifLocationsAsync(result)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (reqId == loadMediaRequestSeq) {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
+            }
         }
     }
 
@@ -1004,6 +1036,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     fun openAppInfoScreen() {
         _uiState.update { it.copy(showAppInfoScreen = true) }
         refreshStorageStats()
+        refreshCloudSyncStatus()
     }
 
     fun closeAppInfoScreen() {
@@ -1012,10 +1045,65 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun openAboutScreen() {
         _uiState.update { it.copy(showAboutScreen = true) }
+        refreshCloudSyncStatus()
     }
 
     fun closeAboutScreen() {
         _uiState.update { it.copy(showAboutScreen = false, showUpdatesDialog = false) }
+    }
+
+    fun setCloudSyncOptIn(enabled: Boolean) {
+        prefs.saveCloudSyncOptIn(enabled)
+        _uiState.update {
+            it.copy(cloudSyncStatus = it.cloudSyncStatus.copy(isOptInEnabled = enabled))
+        }
+        refreshCloudSyncStatus()
+        emitToast(
+            context.getString(
+                if (enabled) R.string.cloud_sync_enabled_toast
+                else R.string.cloud_sync_disabled_toast,
+            ),
+        )
+    }
+
+    fun refreshCloudSyncStatus(showToast: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(cloudSyncStatus = it.cloudSyncStatus.copy(isChecking = true))
+            }
+            val (firebaseReady, networkConnected) = withContext(Dispatchers.IO) {
+                val ready = ensureFirebaseInitialized(context)
+                val connected = checkNetworkConnected()
+                ready to connected
+            }
+            val checkedAt = System.currentTimeMillis()
+            _uiState.update {
+                it.copy(
+                    cloudSyncStatus = it.cloudSyncStatus.copy(
+                        isFirebaseReady = firebaseReady,
+                        isNetworkConnected = networkConnected,
+                        isChecking = false,
+                        lastCheckedAtMillis = checkedAt,
+                    ),
+                )
+            }
+            if (showToast) {
+                emitToast(context.getString(R.string.cloud_sync_refreshed_toast))
+            }
+        }
+    }
+
+    private fun checkNetworkConnected(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun refreshStorageStats() {
@@ -1073,6 +1161,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     selectedPersonId = null,
                     selectedLocationCity = null,
                     storageStats = updated.copy(cacheBytes = 0L, isLoading = false),
+                    cloudSyncStatus = it.cloudSyncStatus.copy(isOptInEnabled = false),
                 )
             }
             emitToast(context.getString(R.string.app_info_data_cleared_toast))
@@ -1199,7 +1288,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closeViewer() {
-        _uiState.update { it.copy(isViewerOpen = false, editingItem = null) }
+        _uiState.update { it.copy(isViewerOpen = false, editingItem = null, editingVideoItem = null) }
     }
 
     fun toggleFavorite(item: MediaItem) {
@@ -1286,16 +1375,79 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openEditor(item: MediaItem) {
-        if (item.isVideo) return
+        if (item.isVideo) {
+            _uiState.update { it.copy(editingVideoItem = item, editingItem = null) }
+            return
+        }
         _aiEnhanceState.value = AiEnhanceUiState.Idle
         _aiWatercolorState.value = AiWatercolorUiState.Idle
-        _uiState.update { it.copy(editingItem = item) }
+        _uiState.update { it.copy(editingItem = item, editingVideoItem = null) }
     }
 
     fun closeEditor() {
         _aiEnhanceState.value = AiEnhanceUiState.Idle
         _aiWatercolorState.value = AiWatercolorUiState.Idle
         _uiState.update { it.copy(editingItem = null, isSavingEdit = false) }
+    }
+
+    fun closeVideoEditor() {
+        _uiState.update { it.copy(editingVideoItem = null, isSavingVideo = false, videoSavingLabel = null) }
+    }
+
+    fun saveVideoEdit(item: MediaItem, editState: VideoEditState) {
+        if (_uiState.value.isSavingVideo) return
+        _uiState.update {
+            it.copy(
+                isSavingVideo = true,
+                videoSavingLabel = context.getString(R.string.video_editor_saving),
+            )
+        }
+        viewModelScope.launch {
+            val result = VideoEditProcessor.saveEditedVideo(context, item.uri, editState)
+            when (result) {
+                is VideoExportResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSavingVideo = false,
+                            videoSavingLabel = null,
+                            editingVideoItem = null,
+                        )
+                    }
+                    loadDeviceMedia()
+                    _events.emit(UiEvent.SaveCelebration(SaveCelebrationType.VIDEO))
+                    emitToast(result.note ?: context.getString(R.string.video_editor_saved_toast))
+                }
+                is VideoExportResult.Failure -> {
+                    _uiState.update { it.copy(isSavingVideo = false, videoSavingLabel = null) }
+                    emitToast(result.message)
+                }
+            }
+        }
+    }
+
+    fun exportVideoGif(item: MediaItem, editState: VideoEditState) {
+        if (_uiState.value.isSavingVideo) return
+        _uiState.update {
+            it.copy(
+                isSavingVideo = true,
+                videoSavingLabel = context.getString(R.string.video_editor_exporting_gif),
+            )
+        }
+        viewModelScope.launch {
+            val result = VideoEditProcessor.exportGif(context, item.uri, editState)
+            when (result) {
+                is VideoExportResult.Success -> {
+                    _uiState.update { it.copy(isSavingVideo = false, videoSavingLabel = null) }
+                    loadDeviceMedia()
+                    _events.emit(UiEvent.SaveCelebration(SaveCelebrationType.GIF))
+                    emitToast(context.getString(R.string.video_editor_gif_saved_toast))
+                }
+                is VideoExportResult.Failure -> {
+                    _uiState.update { it.copy(isSavingVideo = false, videoSavingLabel = null) }
+                    emitToast(result.message)
+                }
+            }
+        }
     }
 
     fun clearAiEnhanceState() {
@@ -1319,7 +1471,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             val result = try {
-                GeminiWatercolorStylizer.stylize(sourceBitmap)
+                GeminiWatercolorStylizer.stylize(context, sourceBitmap)
             } finally {
                 sourceBitmap.recycle()
             }
@@ -1354,7 +1506,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             val result = try {
-                GeminiPhotoEnhancer.analyzePhoto(bitmap)
+                GeminiPhotoEnhancer.analyzePhoto(context, bitmap)
             } finally {
                 bitmap.recycle()
             }

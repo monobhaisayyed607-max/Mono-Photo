@@ -331,7 +331,7 @@ object PhotoEditRenderer {
         return rotated
     }
 
-    private fun applyTransformsAndColor(source: Bitmap, state: PhotoEditState): Bitmap {
+    fun applyTransformsAndColor(source: Bitmap, state: PhotoEditState): Bitmap {
         // 1. Rotate / flip
         val transform = Matrix().apply {
             if (state.flipHorizontal) {

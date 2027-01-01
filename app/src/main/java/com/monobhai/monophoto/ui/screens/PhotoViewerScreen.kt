@@ -1,7 +1,7 @@
 package com.monobhai.monophoto.ui.screens
 
 import android.content.Intent
-import android.widget.MediaController
+import android.media.MediaPlayer
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,9 +41,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -56,8 +61,13 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,19 +75,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,7 +102,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
@@ -97,9 +116,12 @@ import com.monobhai.monophoto.ui.components.FormatUtils
 import com.monobhai.monophoto.ui.components.MediaThumbnailImage
 import com.monobhai.monophoto.ui.components.PhotoMetadataEditorForm
 import com.monobhai.monophoto.ui.theme.LocalMonoGlass
+import com.monobhai.monophoto.ui.theme.MonoGlassSlider
 import com.monobhai.monophoto.ui.theme.OriginSpringFloat
 import com.monobhai.monophoto.ui.theme.OriginSpringIntOffset
+import com.monobhai.monophoto.ui.theme.glowOnTouchOverlay
 import com.monobhai.monophoto.ui.theme.liquidGlassClickable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -136,6 +158,7 @@ fun PhotoViewerScreen(
     LaunchedEffect(pagerState.currentPage) {
         isCurrentPageZoomed = false
         playingVideoUri = null
+        chromeVisible = true
         isEditingMetadata = false
     }
 
@@ -205,9 +228,14 @@ fun PhotoViewerScreen(
                 VideoViewerPage(
                     item = item,
                     isPlaying = playingVideoUri == item.uriKey,
+                    controlsVisible = chromeVisible && dragProgress < 0.08f,
                     mediaRepository = mediaRepository,
-                    onStartPlay = { playingVideoUri = item.uriKey },
-                    onTapBackground = { chromeVisible = !chromeVisible },
+                    onStartPlay = {
+                        playingVideoUri = item.uriKey
+                        chromeVisible = true
+                    },
+                    onToggleControls = { chromeVisible = !chromeVisible },
+                    onShowControls = { chromeVisible = true },
                     onOpenExternal = {
                         try {
                             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -233,60 +261,77 @@ fun PhotoViewerScreen(
             }
         }
 
-        // Top glass bar
-        AnimatedVisibility(
-            visible = chromeVisible && dragProgress < 0.08f,
-            enter = fadeIn(animationSpec = spring(stiffness = 380f)) + slideInVertically(OriginSpringIntOffset) { -it },
-            exit = fadeOut(animationSpec = tween(140)) + slideOutVertically(OriginSpringIntOffset) { -it },
-            modifier = Modifier.align(Alignment.TopCenter),
+        // Fixed inset container keeps the frosted top bar strictly below the status bar and cutout at all times
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                .clipToBounds(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
-                        ),
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            AnimatedVisibility(
+                visible = chromeVisible && dragProgress < 0.08f,
+                enter = fadeIn(animationSpec = tween(180)) +
+                    slideInVertically(animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { -it },
+                exit = fadeOut(animationSpec = tween(140)) +
+                    slideOutVertically(animationSpec = tween(160)) { -it },
             ) {
-                ViewerCircleButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    onClick = onClose,
-                    modifier = Modifier.testTag("viewer_back_button"),
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = currentItem.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = FormatUtils.formatShortDate(currentItem.dateTakenMillis) + " • ${pagerState.currentPage + 1}/${items.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.75f),
-                        maxLines = 1,
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 620.dp)
+                            .fillMaxWidth()
+                            .viewerLiquidGlassCapsule(
+                                shape = RoundedCornerShape(30.dp),
+                                elevation = 18.dp,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ViewerCircleButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            onClick = onClose,
+                            modifier = Modifier.testTag("viewer_back_button"),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentItem.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = FormatUtils.formatShortDate(currentItem.dateTakenMillis) + " • ${pagerState.currentPage + 1}/${items.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ViewerCircleButton(
+                            icon = Icons.Outlined.Info,
+                            contentDescription = stringResource(R.string.action_info),
+                            onClick = { showInfoSheet = true },
+                            modifier = Modifier.testTag("viewer_info_button"),
+                        )
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                ViewerCircleButton(
-                    icon = Icons.Outlined.Info,
-                    contentDescription = stringResource(R.string.action_info),
-                    onClick = { showInfoSheet = true },
-                    modifier = Modifier.testTag("viewer_info_button"),
-                )
             }
         }
 
-        // Bottom floating liquid glass action pill
+        // Bottom floating liquid glass action pill (hidden while in-app video controls are active)
+        val isVideoPlayerActive = currentItem.isVideo && playingVideoUri == currentItem.uriKey
         AnimatedVisibility(
-            visible = chromeVisible && dragProgress < 0.08f,
+            visible = chromeVisible && dragProgress < 0.08f && !isVideoPlayerActive,
             enter = fadeIn(animationSpec = spring(stiffness = 380f)) + slideInVertically(OriginSpringIntOffset) { it },
             exit = fadeOut(animationSpec = tween(140)) + slideOutVertically(OriginSpringIntOffset) { it },
             modifier = Modifier
@@ -303,18 +348,9 @@ fun PhotoViewerScreen(
                 modifier = Modifier
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(34.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xC2181A20), Color(0xD40D0F14)),
-                        ),
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.14f)),
-                        ),
+                    .viewerLiquidGlassCapsule(
                         shape = RoundedCornerShape(34.dp),
+                        elevation = 22.dp,
                     )
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -339,15 +375,13 @@ fun PhotoViewerScreen(
                     modifier = Modifier.testTag("viewer_share_button"),
                 )
 
-                if (!currentItem.isVideo) {
-                    ViewerActionButton(
-                        icon = Icons.Rounded.Edit,
-                        label = stringResource(R.string.action_edit),
-                        tint = Color.White,
-                        onClick = { onEdit(currentItem) },
-                        modifier = Modifier.testTag("viewer_edit_button"),
-                    )
-                }
+                ViewerActionButton(
+                    icon = Icons.Rounded.Edit,
+                    label = stringResource(R.string.action_edit),
+                    tint = Color.White,
+                    onClick = { onEdit(currentItem) },
+                    modifier = Modifier.testTag("viewer_edit_button"),
+                )
 
                 ViewerActionButton(
                     icon = if (currentItem.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -645,16 +679,93 @@ private fun ZoomableImagePage(
 private fun VideoViewerPage(
     item: MediaItem,
     isPlaying: Boolean,
+    controlsVisible: Boolean,
     mediaRepository: MediaRepository,
     onStartPlay: () -> Unit,
-    onTapBackground: () -> Unit,
+    onToggleControls: () -> Unit,
+    onShowControls: () -> Unit,
     onOpenExternal: () -> Unit,
 ) {
+    var videoViewRef by remember(item.uriKey) { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember(item.uriKey) { mutableStateOf<MediaPlayer?>(null) }
+    var isVideoPrepared by remember(item.uriKey) { mutableStateOf(false) }
+    var isActuallyPlaying by remember(item.uriKey) { mutableStateOf(false) }
+    var isCompleted by remember(item.uriKey) { mutableStateOf(false) }
+    var isMuted by remember(item.uriKey) { mutableStateOf(false) }
+    var positionMs by remember(item.uriKey) { mutableIntStateOf(0) }
+    var durationMs by remember(item.uriKey) { mutableIntStateOf(item.durationMillis.toInt().coerceAtLeast(0)) }
+    var isScrubbing by remember(item.uriKey) { mutableStateOf(false) }
+    var scrubValueMs by remember(item.uriKey) { mutableFloatStateOf(0f) }
+
+    DisposableEffect(item.uriKey, isPlaying) {
+        onDispose {
+            try {
+                videoViewRef?.stopPlayback()
+            } catch (_: Exception) {
+            }
+            videoViewRef = null
+            mediaPlayerRef = null
+            isVideoPrepared = false
+            isActuallyPlaying = false
+        }
+    }
+
+    LaunchedEffect(isPlaying, isVideoPrepared, isActuallyPlaying, isScrubbing) {
+        while (isPlaying && isVideoPrepared && isActuallyPlaying && !isScrubbing) {
+            val vv = videoViewRef
+            if (vv != null) {
+                positionMs = vv.currentPosition.coerceAtLeast(0)
+                if (vv.duration > 0) durationMs = vv.duration
+            }
+            delay(200L)
+        }
+    }
+
+    val togglePlayback: () -> Unit = {
+        val vv = videoViewRef
+        if (vv != null && isVideoPrepared) {
+            if (isCompleted) {
+                vv.seekTo(0)
+                positionMs = 0
+                isCompleted = false
+                vv.start()
+                isActuallyPlaying = true
+            } else if (vv.isPlaying) {
+                vv.pause()
+                isActuallyPlaying = false
+            } else {
+                vv.start()
+                isActuallyPlaying = true
+            }
+        }
+    }
+
+    val seekBy: (Int) -> Unit = { deltaMs ->
+        val vv = videoViewRef
+        if (vv != null && isVideoPrepared) {
+            val maxDur = durationMs.coerceAtLeast(vv.duration.coerceAtLeast(0))
+            val target = (vv.currentPosition + deltaMs).coerceIn(0, maxDur)
+            vv.seekTo(target)
+            positionMs = target
+            isCompleted = false
+        }
+    }
+
+    val toggleMute: () -> Unit = {
+        val next = !isMuted
+        isMuted = next
+        val vol = if (next) 0f else 1f
+        try {
+            mediaPlayerRef?.setVolume(vol, vol)
+        } catch (_: Exception) {
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(item.uriKey) {
-                detectTapGestures(onTap = { onTapBackground() })
+            .pointerInput(item.uriKey, isPlaying) {
+                detectTapGestures(onTap = { onToggleControls() })
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -662,13 +773,25 @@ private fun VideoViewerPage(
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
-                        val controller = MediaController(ctx)
-                        controller.setAnchorView(this)
-                        setMediaController(controller)
+                        videoViewRef = this
                         setVideoURI(item.uri)
                         setOnPreparedListener { mp ->
+                            mediaPlayerRef = mp
                             mp.isLooping = false
+                            val vol = if (isMuted) 0f else 1f
+                            mp.setVolume(vol, vol)
+                            isVideoPrepared = true
+                            durationMs = mp.duration.coerceAtLeast(0)
+                            positionMs = 0
+                            isCompleted = false
                             start()
+                            isActuallyPlaying = true
+                        }
+                        setOnCompletionListener {
+                            isActuallyPlaying = false
+                            isCompleted = true
+                            positionMs = durationMs
+                            onShowControls()
                         }
                         setOnErrorListener { _, _, _ ->
                             onOpenExternal()
@@ -678,6 +801,180 @@ private fun VideoViewerPage(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+
+            // Center frosted 3D Liquid Glass Play/Pause + Skip controls
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(animationSpec = spring(stiffness = 380f)) + scaleIn(initialScale = 0.88f, animationSpec = OriginSpringFloat),
+                exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.90f, animationSpec = tween(150)),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FrostedVideoMiniCircle(
+                        icon = Icons.Rounded.Replay10,
+                        contentDescription = "Back 10 seconds",
+                        onClick = { seekBy(-10_000) },
+                        modifier = Modifier.testTag("viewer_video_rewind_button"),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(74.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0x99262D3B), Color(0xAA10141D)),
+                                ),
+                            )
+                            .border(
+                                width = 1.25.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.84f), Color.White.copy(alpha = 0.22f)),
+                                ),
+                                shape = CircleShape,
+                            )
+                            .liquidGlassClickable(
+                                pressedScale = 0.88f,
+                                shape = CircleShape,
+                                onClick = togglePlayback,
+                            )
+                            .testTag("viewer_video_play_pause_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isActuallyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isActuallyPlaying) "Pause video" else "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                    FrostedVideoMiniCircle(
+                        icon = Icons.Rounded.Forward10,
+                        contentDescription = "Forward 10 seconds",
+                        onClick = { seekBy(10_000) },
+                        modifier = Modifier.testTag("viewer_video_forward_button"),
+                    )
+                }
+            }
+
+            // Bottom frosted 3D Liquid Glass Seek & Control Bar
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(animationSpec = spring(stiffness = 380f)) + slideInVertically(OriginSpringIntOffset) { it },
+                exit = fadeOut(animationSpec = tween(150)) + slideOutVertically(OriginSpringIntOffset) { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+            ) {
+                val safeDuration = durationMs.coerceAtLeast(1).toFloat()
+                val shownPosMs = if (isScrubbing) scrubValueMs else positionMs.toFloat().coerceIn(0f, safeDuration)
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .viewerLiquidGlassCapsule(
+                            shape = RoundedCornerShape(28.dp),
+                            elevation = 20.dp,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = FormatUtils.formatDuration(shownPosMs.toLong()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.90f),
+                            modifier = Modifier.widthIn(min = 38.dp),
+                        )
+                        MonoGlassSlider(
+                            value = shownPosMs,
+                            valueRange = 0f..safeDuration,
+                            onValueChange = { nextMs ->
+                                isScrubbing = true
+                                scrubValueMs = nextMs
+                                positionMs = nextMs.toInt()
+                                isCompleted = false
+                                val vv = videoViewRef
+                                if (vv != null && isVideoPrepared) {
+                                    vv.seekTo(nextMs.toInt())
+                                }
+                                isScrubbing = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("viewer_video_seek_slider"),
+                        )
+                        Text(
+                            text = FormatUtils.formatDuration(durationMs.toLong()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.widthIn(min = 38.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ViewerCircleButton(
+                                icon = if (isActuallyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isActuallyPlaying) "Pause" else "Play",
+                                onClick = togglePlayback,
+                                modifier = Modifier.testTag("viewer_video_bar_play_pause"),
+                            )
+                            ViewerCircleButton(
+                                icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                                onClick = toggleMute,
+                                modifier = Modifier.testTag("viewer_video_mute_button"),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(24.dp))
+                                .liquidGlassClickable(
+                                    pressedScale = 0.93f,
+                                    shape = RoundedCornerShape(24.dp),
+                                    onClick = onOpenExternal,
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_open_external),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             MediaThumbnailImage(
                 uri = item.uri,
@@ -687,60 +984,218 @@ private fun VideoViewerPage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.12f)),
-                            ),
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(animationSpec = spring(stiffness = 380f)) + scaleIn(initialScale = 0.88f, animationSpec = OriginSpringFloat),
+                exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.90f, animationSpec = tween(140)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(78.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0x99262D3B), Color(0xAA10141D)),
+                                ),
+                            )
+                            .border(
+                                width = 1.25.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.82f), Color.White.copy(alpha = 0.24f)),
+                                ),
+                                shape = CircleShape,
+                            )
+                            .liquidGlassClickable(
+                                pressedScale = 0.88f,
+                                shape = CircleShape,
+                                onClick = onStartPlay,
+                            )
+                            .testTag("viewer_play_video_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(40.dp),
                         )
-                        .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
-                        .liquidGlassClickable(
-                            pressedScale = 0.88f,
-                            shape = CircleShape,
-                            onClick = onStartPlay,
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xB81A202B), Color(0xCC0D1118)),
+                                ),
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.50f), Color.White.copy(alpha = 0.16f)),
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                            )
+                            .liquidGlassClickable(
+                                shape = RoundedCornerShape(24.dp),
+                                onClick = onOpenExternal,
+                            )
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
                         )
-                        .testTag("viewer_play_video_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play video",
-                        tint = Color.White,
-                        modifier = Modifier.size(40.dp),
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.Black.copy(alpha = 0.56f))
-                        .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
-                        .liquidGlassClickable(
-                            shape = RoundedCornerShape(20.dp),
-                            onClick = onOpenExternal,
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_open_external),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_open_external),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                    )
+                    }
                 }
             }
         }
+    }
+}
+
+private val ViewerGlassPressSpring = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 360f,
+)
+
+/**
+ * Translucent, frosted iOS 3D Liquid Glass capsule matching the Quick Edit design language:
+ * ambient drop shadow, layered dark glass tint, vertical specular sheen + diagonal reflection,
+ * soft top-edge inner glass highlight, and crisp 1dp luminous white/silver rim border.
+ */
+private fun Modifier.viewerLiquidGlassCapsule(
+    shape: Shape,
+    elevation: Dp = 20.dp,
+    borderWidth: Dp = 1.dp,
+): Modifier = this
+    .shadow(
+        elevation = elevation,
+        shape = shape,
+        ambientColor = Color.Black.copy(alpha = 0.68f),
+        spotColor = Color.Black.copy(alpha = 0.68f),
+        clip = false,
+    )
+    .clip(shape)
+    .background(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF333F54).copy(alpha = 0.44f),
+                Color(0xFF141B27).copy(alpha = 0.30f),
+                Color(0xFF1E2738).copy(alpha = 0.40f),
+            ),
+        ),
+        shape = shape,
+    )
+    .drawBehind {
+        // Luminous inner top-edge glass sheen highlight + subtle lower depth well
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.36f),
+                0.14f to Color.White.copy(alpha = 0.14f),
+                0.38f to Color.Transparent,
+                0.76f to Color.Transparent,
+                1.0f to Color.Black.copy(alpha = 0.26f),
+            ),
+        )
+        // Diagonal specular reflection sweep for curved 3D Liquid Glass volume
+        drawRect(
+            brush = Brush.linearGradient(
+                0.0f to Color.White.copy(alpha = 0.26f),
+                0.24f to Color.White.copy(alpha = 0.08f),
+                0.50f to Color.Transparent,
+                0.74f to Color.Transparent,
+                1.0f to Color(0xFFE1EAFA).copy(alpha = 0.16f),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+    }
+    .border(
+        width = borderWidth,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.92f),
+                Color(0xFFDFE8F8).copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.26f),
+                Color(0xFFF0F5FE).copy(alpha = 0.60f),
+            ),
+            start = Offset.Zero,
+            end = Offset.Infinite,
+        ),
+        shape = shape,
+    )
+
+/**
+ * Replaces Material ripple with crisp Glow on Touch radial specular light and 120Hz spring press-scale.
+ */
+@Composable
+private fun Modifier.viewerGlowPressClickable(
+    shape: Shape,
+    pressedScale: Float = 0.90f,
+    onClick: () -> Unit,
+): Modifier {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = ViewerGlassPressSpring,
+        label = "viewer_glass_press_scale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clip(shape)
+        .glowOnTouchOverlay(shape = shape, enabled = true, showRimBoost = true)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        )
+}
+
+@Composable
+private fun FrostedVideoMiniCircle(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(50.dp)
+            .viewerLiquidGlassCapsule(
+                shape = CircleShape,
+                elevation = 12.dp,
+            )
+            .viewerGlowPressClickable(
+                shape = CircleShape,
+                pressedScale = 0.88f,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -755,11 +1210,27 @@ private fun ViewerCircleButton(
         modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.48f))
-            .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
-            .liquidGlassClickable(
-                pressedScale = 0.88f,
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.05f),
+                    ),
+                ),
+            )
+            .border(
+                width = 0.9.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.56f),
+                        Color.White.copy(alpha = 0.16f),
+                    ),
+                ),
                 shape = CircleShape,
+            )
+            .viewerGlowPressClickable(
+                shape = CircleShape,
+                pressedScale = 0.88f,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
@@ -784,16 +1255,16 @@ private fun ViewerActionButton(
 ) {
     Column(
         modifier = modifier
-            .widthIn(min = 48.dp)
+            .widthIn(min = 52.dp)
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .liquidGlassClickable(
-                pressedScale = 0.88f,
-                shape = RoundedCornerShape(22.dp),
+            .viewerGlowPressClickable(
+                shape = RoundedCornerShape(24.dp),
+                pressedScale = 0.90f,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Icon(
             imageVector = icon,
@@ -805,8 +1276,9 @@ private fun ViewerActionButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.9f),
+            color = Color.White.copy(alpha = 0.94f),
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

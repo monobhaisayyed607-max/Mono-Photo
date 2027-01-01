@@ -52,6 +52,8 @@ import kotlin.random.Random
 enum class SaveCelebrationType {
     PHOTO,
     COLLAGE,
+    VIDEO,
+    GIF,
 }
 
 private enum class ParticleShape {
@@ -142,7 +144,12 @@ fun SaveParticleOverlay(
         }
     }
 
-    val durationMs = if (type == SaveCelebrationType.COLLAGE) 1550 else 1350
+    val durationMs = when (type) {
+        SaveCelebrationType.COLLAGE -> 1550
+        SaveCelebrationType.GIF -> 1500
+        SaveCelebrationType.VIDEO -> 1450
+        SaveCelebrationType.PHOTO -> 1350
+    }
 
     LaunchedEffect(triggerId) {
         progress.snapTo(0f)
@@ -210,7 +217,7 @@ fun SaveParticleOverlay(
                 color = Color.White,
                 maxAlpha = 0.68f,
             )
-            if (type == SaveCelebrationType.COLLAGE) {
+            if (type == SaveCelebrationType.COLLAGE || type == SaveCelebrationType.GIF) {
                 drawGlassRing(
                     center = center,
                     rawT = t,
@@ -356,7 +363,7 @@ fun SaveParticleOverlay(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (type == SaveCelebrationType.COLLAGE) {
+                        imageVector = if (type == SaveCelebrationType.COLLAGE || type == SaveCelebrationType.GIF) {
                             Icons.Rounded.AutoAwesome
                         } else {
                             Icons.Rounded.Check
@@ -368,10 +375,11 @@ fun SaveParticleOverlay(
                 }
                 Text(
                     text = stringResource(
-                        if (type == SaveCelebrationType.COLLAGE) {
-                            R.string.save_celebration_collage
-                        } else {
-                            R.string.save_celebration_photo
+                        when (type) {
+                            SaveCelebrationType.COLLAGE -> R.string.save_celebration_collage
+                            SaveCelebrationType.VIDEO -> R.string.save_celebration_video
+                            SaveCelebrationType.GIF -> R.string.save_celebration_gif
+                            SaveCelebrationType.PHOTO -> R.string.save_celebration_photo
                         },
                     ),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),

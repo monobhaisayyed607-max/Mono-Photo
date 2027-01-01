@@ -16,10 +16,40 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun ensureFirebaseInitialized(context: Context): Boolean {
+    return try {
+        val appContext = context.applicationContext ?: context
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            true
+        } else {
+            val initialized = FirebaseApp.initializeApp(appContext)
+            initialized != null || FirebaseApp.getApps(appContext).isNotEmpty()
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "FirebaseApp could not be initialized; using local fallback.", e)
+        false
+    }
+}
+
+fun isFirebaseUninitializedError(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    while (cursor != null) {
+        val msg = cursor.message.orEmpty()
+        if (msg.contains("Default FirebaseApp is not initialized", ignoreCase = true) ||
+            msg.contains("FirebaseApp.initializeApp", ignoreCase = true)
+        ) {
+            return true
+        }
+        cursor = cursor.cause
+    }
+    return false
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseInitialized(context)) {
+            Log.w(TAG, "Skipping App Check setup because FirebaseApp is not initialized.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

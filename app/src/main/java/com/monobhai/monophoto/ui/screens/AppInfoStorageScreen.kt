@@ -67,6 +67,9 @@ import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.monobhai.monophoto.R
 import com.monobhai.monophoto.ui.StorageStats
+import com.monobhai.monophoto.ui.components.CloudSyncIndicatorBadge
+import com.monobhai.monophoto.ui.components.CloudSyncStatus
+import com.monobhai.monophoto.ui.components.CloudSyncStatusCard
 import com.monobhai.monophoto.ui.theme.GlassCard
 import com.monobhai.monophoto.ui.theme.GlassIconButton
 import com.monobhai.monophoto.ui.theme.LiquidGlassBackdrop
@@ -86,6 +89,10 @@ fun AppInfoStorageScreen(
     onClearData: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    localMediaCount: Int = 0,
+    onToggleCloudSync: (Boolean) -> Unit = {},
+    onRefreshCloudSync: () -> Unit = {},
 ) {
     var showClearDataDialog by remember { mutableStateOf(false) }
 
@@ -228,6 +235,11 @@ fun AppInfoStorageScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("app_info_package_name"),
                             )
+                            Spacer(Modifier.height(8.dp))
+                            CloudSyncIndicatorBadge(
+                                status = cloudSyncStatus,
+                                modifier = Modifier.testTag("app_info_cloud_sync_badge"),
+                            )
                         }
                     }
                 }
@@ -294,6 +306,22 @@ fun AppInfoStorageScreen(
                         )
                     }
                 }
+
+                // 4. Optional Cloud Sync Status Card
+                Text(
+                    text = stringResource(R.string.cloud_sync_section_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.textPrimary,
+                    modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                )
+
+                CloudSyncStatusCard(
+                    status = cloudSyncStatus,
+                    localMediaCount = localMediaCount,
+                    onToggleOptIn = onToggleCloudSync,
+                    onRefresh = onRefreshCloudSync,
+                    modifier = Modifier.testTag("app_info_cloud_sync_card"),
+                )
 
                 Spacer(Modifier.height(12.dp))
             }

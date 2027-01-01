@@ -15,7 +15,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,6 +77,7 @@ import com.monobhai.monophoto.ui.components.MediaGridTile
 import com.monobhai.monophoto.ui.components.MediaThumbnailImage
 import com.monobhai.monophoto.ui.theme.GlassCard
 import com.monobhai.monophoto.ui.theme.GlassSecondaryButton
+import com.monobhai.monophoto.ui.theme.LiquidGlassPressSpring
 import com.monobhai.monophoto.ui.theme.LocalGlassSettings
 import com.monobhai.monophoto.ui.theme.LocalMonoGlass
 import com.monobhai.monophoto.ui.theme.MonoAccentButton
@@ -77,6 +85,7 @@ import com.monobhai.monophoto.ui.theme.OriginSpringFloat
 import com.monobhai.monophoto.ui.theme.glassOnSurfacePrimary
 import com.monobhai.monophoto.ui.theme.glassOnSurfaceSecondary
 import com.monobhai.monophoto.ui.theme.liquidGlassClickable
+import com.monobhai.monophoto.ui.theme.liquidGlassScrollReveal
 import com.monobhai.monophoto.ui.theme.glowOnTouchOverlay
 import com.monobhai.monophoto.ui.theme.monoGlassSurface
 import com.monobhai.monophoto.ui.theme.originHorizontalRubberBand
@@ -103,6 +112,7 @@ fun PhotosScreen(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
 ) {
     val settings = LocalGlassSettings.current
     val onPrimary = glassOnSurfacePrimary()
@@ -250,6 +260,15 @@ fun PhotosScreen(
         return
     }
 
+    if (isLoading && allItems.isEmpty()) {
+        PhotosLoadingSkeletonGrid(
+            columns = columns,
+            bottomPadding = bottomPadding,
+            modifier = modifier,
+        )
+        return
+    }
+
     if (allItems.isEmpty()) {
         Box(
             modifier = modifier
@@ -339,6 +358,7 @@ fun PhotosScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 2.dp, vertical = 6.dp)
+                    .liquidGlassScrollReveal(index = 0, initialScale = 0.96f, initialOffsetDp = 12.dp)
                     .graphicsLayer {
                         translationY = recentParallaxY
                         scaleX = scrollScale
@@ -346,7 +366,7 @@ fun PhotosScreen(
                     },
                 shape = RoundedCornerShape(28.dp),
                 strong = true,
-                elevation = 14.dp,
+                elevation = 16.dp,
                 contentPadding = PaddingValues(top = 14.dp, bottom = 10.dp),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -460,6 +480,7 @@ fun PhotosScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 2.dp, vertical = 6.dp)
+                    .liquidGlassScrollReveal(index = 1, initialScale = 0.95f, initialOffsetDp = 16.dp)
                     .originScroll3DParallax(index = 0, depth = 0.7f)
                     .graphicsLayer {
                         scaleX = scrollScale
@@ -553,7 +574,9 @@ fun PhotosScreen(
                     else onItemClick(allItems, index)
                 },
                 onLongClick = { onEnterSelection(allItems, item) },
-                modifier = Modifier.originScroll3DParallax(index = index),
+                modifier = Modifier
+                    .liquidGlassScrollReveal(index = index.coerceAtMost(8), initialScale = 0.92f, initialOffsetDp = 14.dp)
+                    .originScroll3DParallax(index = index),
             )
         }
 
@@ -601,7 +624,7 @@ private fun RecentRowThumbnail(
     val shape = RoundedCornerShape(18.dp)
     val scale by animateFloatAsState(
         targetValue = if (isSelected) 0.93f else 1f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "recent_sel_scale",
     )
     Box(
@@ -756,12 +779,12 @@ fun HomeCollageAlbumCard(
             .monoGlassSurface(
                 shape = shape,
                 strong = true,
-                elevation = 12.dp,
+                elevation = 16.dp,
                 borderWidth = 1.dp,
                 showSheen = false,
             )
             .liquidGlassClickable(
-                pressedScale = 0.96f,
+                pressedScale = 0.95f,
                 shape = shape,
                 onClick = onClick,
             ),
@@ -777,17 +800,24 @@ fun HomeCollageAlbumCard(
                 .clip(RoundedCornerShape(20.dp)),
         )
 
-        // Subtle diagonal glass specular reflection along upper edge
+        // Glossy iOS 3D top-edge inner specular highlight + diagonal curved-glass reflection
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.34f),
+                        0.16f to Color.White.copy(alpha = 0.10f),
+                        0.38f to Color.Transparent,
+                    ),
+                )
+                .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.22f),
-                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.05f),
                             Color.Transparent,
-                            Color.Transparent,
+                            Color(0xFFDCE6F7).copy(alpha = 0.10f),
                         ),
                     ),
                 ),
@@ -914,3 +944,178 @@ private fun CollageCell(
         }
     }
 }
+
+/**
+ * Smooth 3D Liquid Glass shimmer skeleton mirroring the real PhotosScreen layout
+ * so users never see an empty "No Photos Yet" flash while MediaStore loads on startup or resume.
+ */
+@Composable
+private fun PhotosLoadingSkeletonGrid(
+    columns: Int,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalMonoGlass.current
+    val transition = rememberInfiniteTransition(label = "photos_skeleton_shimmer")
+    val phase by transition.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "photos_skeleton_phase",
+    )
+
+    val baseTone = if (glass.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.36f)
+    val peakTone = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.72f)
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            glass.rimHighlight.copy(alpha = if (glass.isDark) 0.34f else 0.70f),
+            glass.rimSubtle,
+        ),
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(baseTone, peakTone, baseTone),
+        start = Offset(phase * 600f - 220f, phase * 240f - 140f),
+        end = Offset(phase * 600f + 220f, phase * 240f + 140f),
+    )
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        userScrollEnabled = false,
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("photos_loading_skeleton"),
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 4.dp,
+            bottom = bottomPadding,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "skel_recent", span = { GridItemSpan(maxLineSpan) }) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(28.dp),
+                strong = true,
+                elevation = 12.dp,
+                contentPadding = PaddingValues(top = 14.dp, bottom = 12.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 148.dp, height = 20.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(shimmerBrush),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 58.dp, height = 20.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(shimmerBrush),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 124.dp, height = 104.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(shimmerBrush)
+                                    .border(0.85.dp, rimBrush, RoundedCornerShape(18.dp)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "skel_quad", span = { GridItemSpan(maxLineSpan) }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                repeat(2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        repeat(2) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1.02f)
+                                    .monoGlassSurface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        strong = true,
+                                        elevation = 10.dp,
+                                        borderWidth = 1.dp,
+                                        showSheen = false,
+                                    )
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .background(shimmerBrush),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "skel_header", span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 16.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(shimmerBrush),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 74.dp, height = 12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerBrush),
+                )
+            }
+        }
+
+        items(count = columns * 3, key = { "skel_tile_$it" }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(shimmerBrush)
+                    .border(0.8.dp, rimBrush, RoundedCornerShape(16.dp)),
+            )
+        }
+    }
+}
+

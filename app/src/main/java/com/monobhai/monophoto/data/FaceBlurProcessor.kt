@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -101,6 +102,10 @@ object FaceBlurProcessor {
                     }
             }
             faces
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         } finally {
             detector.close()
         }
@@ -111,6 +116,7 @@ object FaceBlurProcessor {
      * privacy style and strength (`0.25f..1.0f`).
      */
     fun applyFaceBlur(source: Bitmap, config: FaceBlurConfig): Bitmap {
+        if (source.isRecycled) return source
         val activeFaces = config.faces.filter { it.enabled }
         if (activeFaces.isEmpty()) return source
 

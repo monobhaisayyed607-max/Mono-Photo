@@ -111,6 +111,7 @@ import com.monobhai.monophoto.ui.screens.PhotosScreen
 import com.monobhai.monophoto.ui.screens.RecentlyDeletedScreen
 import com.monobhai.monophoto.ui.screens.SearchScreen
 import com.monobhai.monophoto.ui.screens.VaultMediaScreen
+import com.monobhai.monophoto.ui.screens.VideoEditorScreen
 import com.monobhai.monophoto.ui.theme.LiquidGlassBackdrop
 import com.monobhai.monophoto.ui.theme.LocalScrollMotion
 import com.monobhai.monophoto.ui.theme.MonoPhotoTheme
@@ -383,6 +384,7 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                     isDockCollapsed = false
                     scrollDeltaAccum = 0f
                     scrollMotion.velocity.snapTo(0f)
+                    scrollMotion.scrollOffsetPx.floatValue = 0f
                 }
 
                 val dockCollapseConnection = remember {
@@ -393,6 +395,11 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                             source: NestedScrollSource,
                         ): Offset {
                             if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                                // Track live cumulative scroll offset for dynamic header/pill specular sheen
+                                val nextOffset = (scrollMotion.scrollOffsetPx.floatValue - consumed.y)
+                                    .coerceAtLeast(0f)
+                                scrollMotion.scrollOffsetPx.floatValue = nextOffset
+
                                 // Smooth normalized scroll velocity for 3D parallax & micro-bounce
                                 val targetV = (consumed.y / 60f).coerceIn(-1f, 1f)
                                 val blended = (scrollMotion.velocity.value * 0.55f + targetV * 0.45f).coerceIn(-1f, 1f)
@@ -416,6 +423,7 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                                 // Reached top of list — always spring back to expanded
                                 isDockCollapsed = false
                                 scrollDeltaAccum = 0f
+                                scrollMotion.scrollOffsetPx.floatValue = 0f
                             }
                             return Offset.Zero
                         }
@@ -428,10 +436,10 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                 }
 
                 val bottomContentPadding = when {
-                    isExpanded && showFloatingAskPill -> 104.dp + navBarBottom
+                    isExpanded && showFloatingAskPill -> 112.dp + navBarBottom
                     isExpanded && !uiState.isSelectionMode -> 28.dp + navBarBottom
-                    showFloatingAskPill -> 196.dp + navBarBottom
-                    else -> 176.dp + navBarBottom
+                    showFloatingAskPill -> 224.dp + navBarBottom
+                    else -> 186.dp + navBarBottom
                 }
 
                 CompositionLocalProvider(LocalScrollMotion provides scrollMotion) {
@@ -506,6 +514,7 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                                     onOpenAlbum = viewModel::openAlbum,
                                     onRequestPermissions = requestMediaPermissions,
                                     onOpenAppSettings = openAppSettings,
+                                    isLoading = uiState.isLoading,
                                 )
                                 MainTab.ALBUMS -> {
                                     when (uiState.albumOverlay) {
@@ -700,7 +709,7 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                         } else if (!isExpanded) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 if (showFloatingAskPill) {
@@ -796,6 +805,10 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                         onClearCache = viewModel::clearAppCache,
                         onClearData = viewModel::clearAppData,
                         onBack = viewModel::closeAppInfoScreen,
+                        cloudSyncStatus = uiState.cloudSyncStatus,
+                        localMediaCount = allMedia.size,
+                        onToggleCloudSync = viewModel::setCloudSyncOptIn,
+                        onRefreshCloudSync = { viewModel.refreshCloudSyncStatus(showToast = true) },
                     )
                 }
 
@@ -812,6 +825,10 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                         onCheckUpdates = viewModel::showUpdatesDialog,
                         onDismissUpdatesDialog = viewModel::dismissUpdatesDialog,
                         onBack = viewModel::closeAboutScreen,
+                        cloudSyncStatus = uiState.cloudSyncStatus,
+                        localMediaCount = allMedia.size,
+                        onToggleCloudSync = viewModel::setCloudSyncOptIn,
+                        onRefreshCloudSync = { viewModel.refreshCloudSyncStatus(showToast = true) },
                     )
                 }
 
@@ -872,6 +889,31 @@ private fun MonoPhotoApp(viewModel: GalleryViewModel) {
                             onClearAiWatercolor = viewModel::clearAiWatercolorState,
                             availablePhotos = allMedia.filterNot { it.isVideo },
                             onSaveCollage = viewModel::saveCollage,
+                        )
+                    }
+                }
+
+                // Built-in 3D Liquid Glass Video Editor overlay (OriginOS spring zoom)
+                val editingVideoItem = uiState.editingVideoItem
+                AnimatedVisibility(
+                    visible = editingVideoItem != null,
+                    enter = scaleIn(initialScale = 0.90f, animationSpec = OriginSpringFloat) +
+                        fadeIn(animationSpec = spring(stiffness = 380f)),
+                    exit = scaleOut(targetScale = 0.92f, animationSpec = OriginSpringFloat) +
+                        fadeOut(animationSpec = tween(160)),
+                ) {
+                    if (editingVideoItem != null) {
+                        VideoEditorScreen(
+                            item = editingVideoItem,
+                            isSaving = uiState.isSavingVideo,
+                            savingLabel = uiState.videoSavingLabel,
+                            onClose = viewModel::closeVideoEditor,
+                            onSave = { editState ->
+                                viewModel.saveVideoEdit(editingVideoItem, editState)
+                            },
+                            onExportGif = { editState ->
+                                viewModel.exportVideoGif(editingVideoItem, editState)
+                            },
                         )
                     }
                 }

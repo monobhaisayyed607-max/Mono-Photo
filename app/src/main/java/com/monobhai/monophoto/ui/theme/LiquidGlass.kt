@@ -38,7 +38,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +97,10 @@ val OriginSpringColor = spring<Color>(
     dampingRatio = 0.72f,
     stiffness = 340f,
 )
+val LiquidGlassPressSpring = spring<Float>(
+    dampingRatio = 0.68f,
+    stiffness = 360f,
+)
 
 /**
  * Shared scroll-velocity signal driving hardware-accelerated 120Hz 3D parallax
@@ -102,9 +108,90 @@ val OriginSpringColor = spring<Color>(
  */
 class OriginScrollMotionState {
     val velocity = Animatable(0f) // normalized -1f..1f
+    val scrollOffsetPx = mutableFloatStateOf(0f)
 }
 
 val LocalScrollMotion = staticCompositionLocalOf<OriginScrollMotionState?> { null }
+
+/**
+ * Subtle dynamic specular glass sheen sweep reacting live to scroll offset inside drawWithContent
+ * (zero recomposition cost) so top header and floating search capsule shimmer like curved 3D glass.
+ */
+fun Modifier.dynamicGlassSheen(
+    shape: Shape,
+    intensity: Float = 1f,
+): Modifier = composed {
+    val motion = LocalScrollMotion.current ?: return@composed this
+    val glass = LocalMonoGlass.current
+    val settings = LocalGlassSettings.current
+    val specScale = (0.35f + settings.specularHighlight.coerceIn(0f, 1f) * 0.75f).coerceIn(0.28f, 1.15f)
+    val baseAlpha = (if (glass.isDark) 0.22f else 0.34f) * intensity * specScale
+
+    this.drawWithContent {
+        drawContent()
+        val scroll = motion.scrollOffsetPx.floatValue
+        val normalized = ((scroll % 900f) / 900f).coerceIn(0f, 1f)
+        val band = size.width * 0.34f
+        val startX = -band + (size.width + band * 2f) * normalized
+        val alphaBoost = (if (scroll > 8f) 1f else 0.55f) * baseAlpha
+        val outline = shape.createOutline(size, layoutDirection, this)
+        drawOutline(
+            outline = outline,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    glass.rimHighlight.copy(alpha = (alphaBoost * 0.42f).coerceIn(0f, 0.32f)),
+                    glass.rimHighlight.copy(alpha = (alphaBoost * 0.85f).coerceIn(0f, 0.48f)),
+                    glass.rimHighlight.copy(alpha = (alphaBoost * 0.32f).coerceIn(0f, 0.24f)),
+                    Color.Transparent,
+                ),
+                start = Offset(startX - band, 0f),
+                end = Offset(startX + band, size.height),
+            ),
+            style = Stroke(width = 1.25.dp.toPx()),
+        )
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    glass.rimHighlight.copy(alpha = (alphaBoost * 0.16f).coerceIn(0f, 0.14f)),
+                    glass.rimHighlight.copy(alpha = (alphaBoost * 0.28f).coerceIn(0f, 0.22f)),
+                    Color.Transparent,
+                ),
+                start = Offset(startX - band * 0.75f, 0f),
+                end = Offset(startX + band * 0.75f, size.height),
+            ),
+        )
+    }
+}
+
+/**
+ * Gentle GPU-accelerated fade, micro-scale, and parallax entry animation for gallery cards/tiles
+ * entering the viewport at 120Hz.
+ */
+fun Modifier.liquidGlassScrollReveal(
+    index: Int = 0,
+    initialScale: Float = 0.94f,
+    initialOffsetDp: Dp = 14.dp,
+): Modifier = composed {
+    val progress = remember { Animatable(0f) }
+    val delayMs = (index.coerceAtMost(9) * 24)
+    LaunchedEffect(Unit) {
+        if (delayMs > 0) kotlinx.coroutines.delay(delayMs.toLong())
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = LiquidGlassPressSpring,
+        )
+    }
+    this.graphicsLayer {
+        val p = progress.value
+        alpha = p.coerceIn(0f, 1f)
+        val s = initialScale + (1f - initialScale) * p
+        scaleX = s
+        scaleY = s
+        translationY = (1f - p) * initialOffsetDp.toPx()
+    }
+}
 
 /**
  * Subtle hardware-accelerated iOS/OriginOS 3D parallax tilt + micro-scale bounce
@@ -267,27 +354,27 @@ fun Modifier.glowOnTouchOverlay(
     val glowAlpha by animateFloatAsState(
         targetValue = if (active && isPointerDown) 1f else 0f,
         animationSpec = if (isPointerDown) {
-            tween(durationMillis = 85, easing = FastOutSlowInEasing)
+            tween(durationMillis = 75, easing = FastOutSlowInEasing)
         } else {
-            tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
         },
         label = "glow_touch_alpha",
     )
     val glowRadiusFactor by animateFloatAsState(
-        targetValue = if (active && isPointerDown) 0.92f else 1.18f,
+        targetValue = if (active && isPointerDown) 0.96f else 1.28f,
         animationSpec = if (isPointerDown) {
             tween(durationMillis = 120, easing = FastOutSlowInEasing)
         } else {
-            tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
         },
         label = "glow_touch_radius",
     )
     val rimBoostAlpha by animateFloatAsState(
         targetValue = if (active && showRimBoost && isPointerDown) 1f else 0f,
         animationSpec = if (isPointerDown) {
-            tween(durationMillis = 90, easing = FastOutSlowInEasing)
+            tween(durationMillis = 80, easing = FastOutSlowInEasing)
         } else {
-            tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            tween(durationMillis = 340, easing = FastOutSlowInEasing)
         },
         label = "glow_rim_boost",
     )
@@ -332,14 +419,15 @@ fun Modifier.glowOnTouchOverlay(
             drawContent()
             if (glowAlpha > 0.004f) {
                 val origin = touchOrigin ?: Offset(size.width * 0.5f, size.height * 0.5f)
-                val baseRadius = max(size.width, size.height).coerceAtLeast(120f) * 0.68f
+                val baseRadius = max(size.width, size.height).coerceAtLeast(120f) * 0.72f
                 val radius = baseRadius * glowRadiusFactor
-                val coreA = (if (isDark) 0.36f else 0.44f) * glowAlpha * specScale
-                val midA = (if (isDark) 0.14f else 0.18f) * glowAlpha * specScale
+                val coreA = (if (isDark) 0.44f else 0.54f) * glowAlpha * specScale
+                val midA = (if (isDark) 0.18f else 0.24f) * glowAlpha * specScale
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to glowColor.copy(alpha = coreA.coerceIn(0f, 0.58f)),
-                        0.45f to glowColor.copy(alpha = midA.coerceIn(0f, 0.30f)),
+                        0.0f to glowColor.copy(alpha = coreA.coerceIn(0f, 0.66f)),
+                        0.32f to glowColor.copy(alpha = midA.coerceIn(0f, 0.36f)),
+                        0.68f to glowColor.copy(alpha = (midA * 0.35f).coerceIn(0f, 0.16f)),
                         1.0f to Color.Transparent,
                         center = origin,
                         radius = radius,
@@ -347,22 +435,34 @@ fun Modifier.glowOnTouchOverlay(
                     radius = radius,
                     center = origin,
                 )
+                // Crisp specular glint core right at exact finger contact
+                val glintR = (radius * 0.22f).coerceIn(18f, 54f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.White.copy(alpha = (coreA * 0.90f).coerceIn(0f, 0.58f)),
+                        1.0f to Color.Transparent,
+                        center = origin,
+                        radius = glintR,
+                    ),
+                    radius = glintR,
+                    center = origin,
+                )
             }
             if (rimBoostAlpha > 0.004f && showRimBoost) {
                 val outline = shape.createOutline(size, layoutDirection, this)
-                val rimA = (if (isDark) 0.46f else 0.54f) * rimBoostAlpha * specScale
+                val rimA = (if (isDark) 0.58f else 0.66f) * rimBoostAlpha * specScale
                 drawOutline(
                     outline = outline,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            rimColor.copy(alpha = rimA.coerceIn(0f, 0.72f)),
-                            rimColor.copy(alpha = (rimA * 0.45f).coerceIn(0f, 0.38f)),
-                            rimColor.copy(alpha = (rimA * 0.75f).coerceIn(0f, 0.52f)),
+                            rimColor.copy(alpha = rimA.coerceIn(0f, 0.86f)),
+                            rimColor.copy(alpha = (rimA * 0.48f).coerceIn(0f, 0.44f)),
+                            rimColor.copy(alpha = (rimA * 0.82f).coerceIn(0f, 0.64f)),
                         ),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height),
                     ),
-                    style = Stroke(width = 1.25.dp.toPx()),
+                    style = Stroke(width = 1.35.dp.toPx()),
                 )
             }
         }
@@ -384,7 +484,7 @@ fun Modifier.liquidGlassClickable(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "origin_glass_spring",
     )
     val glass = LocalMonoGlass.current
@@ -528,13 +628,22 @@ fun Modifier.monoGlassSurface(
         )
         .drawBehind {
             if (showSheen && scaledSheenStart > 0f) {
-                // Adaptive luminous top-edge pearl (day) / silver-blue (night) reflection behind content
+                // Glossy iOS 3D top-edge inner specular highlight band
+                val topCatchAlpha = (if (glass.isDark) 0.22f else 0.44f) * specScale
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to glass.rimHighlight.copy(alpha = topCatchAlpha.coerceIn(0f, 0.54f)),
+                        0.16f to glass.rimHighlight.copy(alpha = (topCatchAlpha * 0.28f).coerceIn(0f, 0.20f)),
+                        0.42f to Color.Transparent,
+                    ),
+                )
+                // Adaptive luminous top-edge pearl (day) / silver-blue (night) reflection sweep
                 drawRect(
                     brush = Brush.linearGradient(
                         0.0f to glass.rimHighlight.copy(alpha = scaledSheenStart),
-                        0.26f to glass.rimHighlight.copy(alpha = scaledSheenStart * 0.18f),
-                        0.48f to Color.Transparent,
-                        0.72f to Color.Transparent,
+                        0.26f to glass.rimHighlight.copy(alpha = scaledSheenStart * 0.20f),
+                        0.50f to Color.Transparent,
+                        0.74f to Color.Transparent,
                         1.0f to glass.rimHighlight.copy(alpha = scaledSheenEnd),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height),
@@ -545,10 +654,10 @@ fun Modifier.monoGlassSurface(
                 // Subtle ambient inner shadow well along lower edge for layered 3D night depth
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to glass.rimHighlight.copy(alpha = (0.06f * specScale).coerceIn(0f, 0.12f)),
-                        0.12f to Color.Transparent,
-                        0.72f to Color.Transparent,
-                        1.0f to glass.innerShadowBottom.copy(alpha = 0.24f),
+                        0.0f to glass.rimHighlight.copy(alpha = (0.08f * specScale).coerceIn(0f, 0.14f)),
+                        0.14f to Color.Transparent,
+                        0.70f to Color.Transparent,
+                        1.0f to glass.innerShadowBottom.copy(alpha = 0.28f),
                     ),
                 )
             }

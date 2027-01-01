@@ -85,11 +85,13 @@ import coil.compose.AsyncImage
 import com.monobhai.monophoto.R
 import com.monobhai.monophoto.data.MainTab
 import com.monobhai.monophoto.ui.theme.GlassCard
+import com.monobhai.monophoto.ui.theme.LiquidGlassPressSpring
 import com.monobhai.monophoto.ui.theme.LocalGlassSettings
 import com.monobhai.monophoto.ui.theme.LocalMonoGlass
 import com.monobhai.monophoto.ui.theme.OriginSpringColor
 import com.monobhai.monophoto.ui.theme.OriginSpringDp
 import com.monobhai.monophoto.ui.theme.OriginSpringFloat
+import com.monobhai.monophoto.ui.theme.dynamicGlassSheen
 import com.monobhai.monophoto.ui.theme.glassOnSurfacePrimary
 import com.monobhai.monophoto.ui.theme.glassOnSurfaceSecondary
 import com.monobhai.monophoto.ui.theme.glowOnTouchOverlay
@@ -139,7 +141,7 @@ fun MonoFloatingTopBar(
     val brandPressed by brandInteraction.collectIsPressedAsState()
     val brandScale by animateFloatAsState(
         targetValue = if (brandPressed) 0.96f else 1f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "brand_press_scale",
     )
 
@@ -176,9 +178,13 @@ fun MonoFloatingTopBar(
                 .monoGlassSurface(
                     shape = RoundedCornerShape(30.dp),
                     pill = true,
-                    elevation = 12.dp,
+                    elevation = 16.dp,
                     borderWidth = 1.dp,
                     showSheen = true,
+                )
+                .dynamicGlassSheen(
+                    shape = RoundedCornerShape(30.dp),
+                    intensity = 0.95f,
                 )
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +206,7 @@ fun MonoFloatingTopBar(
                         scaleY = brandScale
                     }
                     .clip(RoundedCornerShape(24.dp))
-                    .glowOnTouchOverlay(shape = RoundedCornerShape(24.dp), showRimBoost = false)
+                    .glowOnTouchOverlay(shape = RoundedCornerShape(24.dp), showRimBoost = true)
                     .clickable(
                         interactionSource = brandInteraction,
                         indication = ripple(
@@ -382,17 +388,17 @@ private fun MonoAnimatedGlassLogo(
 
     val tiltY by animateFloatAsState(
         targetValue = if (pressed) 10f else 0f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "mono_logo_tilt_y",
     )
     val tiltX by animateFloatAsState(
         targetValue = if (pressed) -8f else 0f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "mono_logo_tilt_x",
     )
     val logoScale by animateFloatAsState(
         targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = OriginSpringFloat,
+        animationSpec = LiquidGlassPressSpring,
         label = "mono_logo_scale",
     )
 
@@ -660,16 +666,16 @@ fun FloatingSearchAskPill(
 
     val pillAlpha by animateFloatAsState(
         targetValue = if (isCollapsed) 0f else 1f,
-        animationSpec = DockCollapseFloatSpring,
+        animationSpec = tween(durationMillis = if (isCollapsed) 140 else 220),
         label = "ai_pill_alpha",
     )
     val pillScale by animateFloatAsState(
-        targetValue = if (isCollapsed) 0.90f else 1f,
+        targetValue = if (isCollapsed) 0.92f else 1f,
         animationSpec = DockCollapseFloatSpring,
         label = "ai_pill_scale",
     )
     val pillTranslateY by animateDpAsState(
-        targetValue = if (isCollapsed) 28.dp else 0.dp,
+        targetValue = if (isCollapsed) 8.dp else 0.dp,
         animationSpec = DockCollapseDpSpring,
         label = "ai_pill_ty",
     )
@@ -742,26 +748,28 @@ fun FloatingSearchAskPill(
                 .fillMaxWidth()
                 .height(52.dp)
                 .shadow(
-                    elevation = 18.dp,
+                    elevation = 20.dp,
                     shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.62f else 0.24f),
-                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.62f else 0.24f),
+                    ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.68f else 0.28f),
+                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.68f else 0.28f),
                 )
                 .clip(pillShape)
                 .background(pillBg)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.22f else 0.38f) * specScale).coerceIn(0f, 0.50f)),
-                        0.40f to Color.Transparent,
+                        0.0f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.30f else 0.48f) * specScale).coerceIn(0f, 0.58f)),
+                        0.18f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.12f else 0.20f) * specScale).coerceIn(0f, 0.28f)),
+                        0.44f to Color.Transparent,
                         0.76f to Color.Transparent,
-                        1.0f to glass.innerShadowBottom.copy(alpha = if (glass.isDark) 0.32f else 0.12f),
+                        1.0f to glass.innerShadowBottom.copy(alpha = if (glass.isDark) 0.34f else 0.14f),
                     ),
                 )
                 .background(pillSheen)
                 .border(width = 1.dp, brush = pillRim, shape = pillShape)
+                .dynamicGlassSheen(shape = pillShape, intensity = 1.0f)
                 .liquidGlassClickable(
                     enabled = !isCollapsed,
-                    pressedScale = 0.96f,
+                    pressedScale = 0.95f,
                     shape = pillShape,
                     onClick = onOpenSearch,
                 )
@@ -949,23 +957,25 @@ fun FloatingGlassBottomNav(
                 .fillMaxWidth()
                 .height(dockHeight)
                 .shadow(
-                    elevation = 22.dp,
+                    elevation = 24.dp,
                     shape = dockShape,
-                    ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.70f else 0.28f),
-                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.70f else 0.28f),
+                    ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.74f else 0.32f),
+                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.74f else 0.32f),
                 )
                 .clip(dockShape)
                 .background(dockBg)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.22f else 0.38f) * specScale).coerceIn(0f, 0.50f)),
-                        0.38f to Color.Transparent,
+                        0.0f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.30f else 0.48f) * specScale).coerceIn(0f, 0.58f)),
+                        0.18f to glass.rimHighlight.copy(alpha = ((if (glass.isDark) 0.12f else 0.20f) * specScale).coerceIn(0f, 0.28f)),
+                        0.42f to Color.Transparent,
                         0.76f to Color.Transparent,
-                        1.0f to glass.innerShadowBottom.copy(alpha = if (glass.isDark) 0.34f else 0.12f),
+                        1.0f to glass.innerShadowBottom.copy(alpha = if (glass.isDark) 0.36f else 0.14f),
                     ),
                 )
                 .background(dockSheen)
                 .border(width = 1.dp, brush = dockRim, shape = dockShape)
+                .dynamicGlassSheen(shape = dockShape, intensity = 0.65f)
                 .padding(horizontal = 6.dp, vertical = innerVerticalPadding),
         ) {
             val slotWidth = maxWidth / navItems.size
