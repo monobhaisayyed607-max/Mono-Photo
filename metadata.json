@@ -1,0 +1,6 @@
+{
+  "name": "Mono Photo",
+  "description": "Modern Android gallery and photo manager crafted by Developer Mono Sayyed featuring the MonoOS 7 Full-Color 3D Liquid Glass UI, date-grouped browsing, smart albums, persistent favorites, full-screen viewer, and built-in photo editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
